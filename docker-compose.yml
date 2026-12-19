@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ss3d
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+      POSTGRES_DB: ss3d
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ss3d"]
+      interval: 5s
+      retries: 20
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://ss3d:${DB_PASSWORD}@db:5432/ss3d
+      SITE_URL: https://${DOMAIN:?}
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [web]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes: ["./backups:/backups"]
+    command: ["sh", "-c", "while true; do f=/backups/ss3d-$$(date +%F).dump; pg_dump -h db -U ss3d -Fc ss3d > $$f.tmp && mv $$f.tmp $$f; find /backups -name '*.dump' -mtime +14 -delete; sleep 86400; done"]
+volumes:
+  db:
+  caddy:
